@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- First release under the `emu198x-machine-memotech-mtx` name. Until now the crate was
+  `machine-memotech-mtx`, versioned with the Emu198x suite and unpublished.
+
 ### Fixed
 
 - End `run_frame` at the TMS9918A raster wrap instead of its earlier VBlank

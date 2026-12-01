@@ -6,8 +6,8 @@
 //! state per port in a [`ControllerCache`] and re-applies it via
 //! [`Mtx::set_joystick`] on each event.
 
+use emu198x_machine_memotech_mtx::{Mtx, MtxKey};
 use emu198x_shell::InputEvent;
-use machine_memotech_mtx::{Mtx, MtxKey};
 
 /// Host-side mirror of one MTX control port: four directions plus the fire
 /// button, re-applied via [`Mtx::set_joystick`] on every event.
@@ -194,7 +194,7 @@ pub(crate) fn knows_key_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use machine_memotech_mtx::MtxModel;
+    use emu198x_machine_memotech_mtx::MtxModel;
     use std::borrow::Cow;
 
     fn make_mtx() -> Mtx {

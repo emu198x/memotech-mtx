@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- First release under the `emu198x-runtime-memotech-mtx` name. Until now the crate was
+  `runtime-memotech-mtx`, versioned with the Emu198x suite and unpublished.
 - Advance live-machine snapshots to version 3 and rehydrate the Z80 walker sequence before resumed execution; version 2 cannot preserve accepted interrupt response identity
 
 ## [0.2.0](https://github.com/emu198x/emu198x/releases/tag/runtime-memotech-mtx-v0.2.0) - 2026-06-04

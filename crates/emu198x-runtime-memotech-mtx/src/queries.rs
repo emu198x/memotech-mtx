@@ -1,7 +1,7 @@
 //! Family-owned query surface for the MTX runtime.
 
+use emu198x_machine_memotech_mtx::Mtx;
 use emu198x_shell::{QueryError, QueryResult, SessionQueryProvider};
-use machine_memotech_mtx::Mtx;
 use serde_json::json;
 
 use crate::runtime::MtxRuntime;

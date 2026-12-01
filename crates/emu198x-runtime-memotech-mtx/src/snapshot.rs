@@ -6,8 +6,8 @@
 //! Sord M5 shape: a borrowing envelope for encode (no clone), an owning
 //! envelope for decode.
 
+use emu198x_machine_memotech_mtx::Mtx;
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
-use machine_memotech_mtx::Mtx;
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::MtxRuntime;

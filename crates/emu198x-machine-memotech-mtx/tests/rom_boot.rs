@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use machine_memotech_mtx::{Mtx, MtxModel};
+use emu198x_machine_memotech_mtx::{Mtx, MtxModel};
 
 fn rom_path() -> Option<PathBuf> {
     if let Ok(p) = env::var("EMU198X_MTX_ROM") {

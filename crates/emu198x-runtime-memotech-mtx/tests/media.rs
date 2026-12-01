@@ -1,5 +1,5 @@
+use emu198x_runtime_memotech_mtx::{Model, MtxRuntime};
 use emu198x_shell::{MachineCore, MachineError, MediaImage, MediaKind, MediaSet};
-use runtime_memotech_mtx::{Model, MtxRuntime};
 
 fn runtime(model: Model) -> MtxRuntime {
     let mut rom = vec![0; 16 * 1024];

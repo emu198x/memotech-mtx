@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use machine_memotech_mtx::{Mtx, MtxModel};
+use emu198x_machine_memotech_mtx::{Mtx, MtxModel};
 
 /// TMS9918 palette entry 15. The power-on backdrop is entry 0, which is
 /// transparent, so white cannot appear unless the firmware ran.

@@ -1,6 +1,6 @@
 //! Verify catalogue switching installs hardware, not just a new label.
+use emu198x_runtime_memotech_mtx::{Model, MtxRuntime, ROM_FIRMWARE_ID};
 use emu198x_shell::{FamilyRuntime, FirmwareImage, FirmwareSet, HeadlessSession, MachineCore};
-use runtime_memotech_mtx::{Model, MtxRuntime, ROM_FIRMWARE_ID};
 
 #[test]
 fn every_preset_switches_with_its_real_memory_map_and_frame_budget() {

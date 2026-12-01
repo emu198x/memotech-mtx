@@ -6,10 +6,10 @@
 //! the shared `MachineCore` surface, so it needs no firmware and runs on every
 //! push.
 
+use emu198x_runtime_memotech_mtx::{Model, MtxRuntime};
 use emu198x_shell::{
     HostIo, MachineCore, MachineTime, NullAudioSink, NullFrameSink, NullTraceSink,
 };
-use runtime_memotech_mtx::{Model, MtxRuntime};
 
 const MODEL: Model = Model::Mtx500;
 const WARMUP: u64 = 50_000;

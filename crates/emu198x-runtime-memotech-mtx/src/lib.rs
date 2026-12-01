@@ -6,7 +6,7 @@ mod queries;
 mod runtime;
 mod snapshot;
 
-pub use machine_memotech_mtx::MtxModel;
+pub use emu198x_machine_memotech_mtx::MtxModel;
 pub use profiles::{Model, ROM_FIRMWARE_ID, profile_for, profiles};
 pub use queries::MtxSessionQueryProvider;
 pub use runtime::MtxRuntime;

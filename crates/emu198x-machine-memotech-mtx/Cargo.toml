@@ -1,8 +1,10 @@
 [package]
-name = "machine-memotech-mtx"
+name = "emu198x-machine-memotech-mtx"
 description = "Memotech MTX500/MTX512 (1983) — Z80A + TMS9918A + SN76489"
-version.workspace = true
-publish = false
+# Published, and versioned on its own, since 2026-12-01, when its family
+# moved to its own repository
+# (knowledge/decisions/workspace-shape.md, § Amendment 2026-11-02).
+version = "0.48.8"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

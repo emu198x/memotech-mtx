@@ -1,7 +1,7 @@
 //! Memotech MTX500 / MTX512 (1983) — Z80A + TMS9918A + SN76489.
 //!
 //! Fresh-write against the workspace pin-driven bus pattern (RULES.md
-//! rule 6). Donor at `Emu198x-Oldest/crates/machine-memotech-mtx/`
+//! rule 6). Donor at `Emu198x-Oldest/crates/emu198x-machine-memotech-mtx/`
 //! used the deprecated `emu_core::Bus` callback; the wiring here goes
 //! through [`emu198x_zilog_z80::Z80`]'s public pin fields and `bus_request()`
 //! collapse.
