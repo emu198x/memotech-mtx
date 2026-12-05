@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.12](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.48.11...emu198x-runtime-memotech-mtx-v0.48.12) - 2026-12-05
+
+### Fixed
+
+- *(mtx)* deliver PSG bytes on the sound strobe
+
 ## [0.48.11](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.48.10...emu198x-runtime-memotech-mtx-v0.48.11) - 2026-12-05
 
 ### Added
