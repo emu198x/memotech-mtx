@@ -183,16 +183,16 @@ fn rejected_cassette_media_preserves_the_live_machine() {
 }
 
 #[test]
-fn old_snapshots_restore_with_no_cassette_or_recording() {
+fn old_snapshots_restore_with_defaults_for_missing_fields() {
     let model = Model::Mtx512;
     for old in [runtime(model), MtxRuntime::blank(model)] {
-        let current = old.snapshot().expect("version seven");
-        for version in [5u8, 6] {
+        let current = old.snapshot().expect("current snapshot");
+        for version in [5u8, 6, 7] {
             let mut legacy = current.clone();
             legacy[0] = version;
             if old.machine().is_some() {
-                for _ in version..7 {
-                    assert_eq!(legacy.pop(), Some(0), "cassette option is empty");
+                for _ in version..8 {
+                    assert_eq!(legacy.pop(), Some(0), "new field has its initial value");
                 }
             }
             let mut restored = MtxRuntime::blank(model);

@@ -39,7 +39,7 @@
 //! | `$00`     | read/write | Paging byte (W) / Centronics status, no printer (R) |
 //! | `$01`     | read/write | VDP data                                     |
 //! | `$02`     | read/write | VDP status (R) / register (W)                |
-//! | `$03`     | read/write | `snd_in3` = `0x03` (R) / cassette out (W) |
+//! | `$03`     | read/write | `PSG write strobe, returns `0x03` (R) / cassette out (W) |
 //! | `$05`     | read/write | Keyboard column drive (W) / sense low (R)    |
 //! | `$06`     | read/write | SN76489 PSG (W) / keyboard sense high + country code (R) |
 //! | `$08-$0B` | read/write | Z80 CTC (VDP `/INT` → channel 0)             |
@@ -134,6 +134,8 @@ pub struct Mtx {
     io_trace: Option<Vec<IoEvent>>,
     cassette: Option<cassette::CassetteInput>,
     cassette_output: Option<cassette_output::CassetteOutput>,
+    /// OUT ($06) clocks the latch; IN ($03) strobes its byte into the PSG.
+    sound_latch: u8,
 }
 
 /// Where a Z80 address resolves under the current paging byte.
@@ -185,6 +187,7 @@ impl Mtx {
             io_trace: None,
             cassette: None,
             cassette_output: None,
+            sound_latch: 0,
         })
     }
 
@@ -398,11 +401,14 @@ impl Mtx {
             0x00 => 0xFF, // Centronics status (no printer)
             0x01 => self.vdp.read_data(),
             0x02 => self.vdp.read_status(),
-            0x03 => 0x03,                                      // snd_in3 — constant
-            0x05 => self.keyboard.in5(self.kbd_drive),         // keyboard sense low
-            0x06 => self.keyboard.in6(self.kbd_drive),         // keyboard sense high + country
+            0x03 => {
+                self.psg.write(self.sound_latch);
+                0x03
+            }
+            0x05 => self.keyboard.in5(self.kbd_drive), // keyboard sense low
+            0x06 => self.keyboard.in6(self.kbd_drive), // keyboard sense high + country
             0x08..=0x0B => self.ctc.read((port & 0x03) as u8), // Z80 CTC
-            _ => 0xFF,                                         // PIO/DART reads: open bus for now
+            _ => 0xFF,                                 // PIO/DART reads: open bus for now
         }
     }
 
@@ -429,7 +435,7 @@ impl Mtx {
                 }
             }
             0x05 => self.kbd_drive = value, // keyboard column drive
-            0x06 => self.psg.write(value),  // SN76489 sound
+            0x06 => self.sound_latch = value,
             0x08..=0x0B => self.ctc.write((port & 0x03) as u8, value), // Z80 CTC
             0x1F => match value {
                 0xAA => {
@@ -638,6 +644,97 @@ mod tests {
     #[test]
     fn rom_size_validated() {
         assert!(Mtx::new(vec![0u8; 1024], MtxModel::Mtx500).is_err());
+    }
+
+    #[test]
+    fn guest_strobes_the_last_sound_byte_on_both_models() {
+        let operations = [
+            (Some(0x85), (0, 0, 15)),
+            (Some(0xa7), (0, 0, 15)),
+            (None, (0, 7, 15)),
+            (None, (0, 7, 15)),
+            (Some(0x12), (0, 7, 15)),
+            (None, (0, 0x127, 15)),
+            (Some(0x93), (0, 0x127, 15)),
+            (None, (0, 0x127, 3)),
+        ];
+        for model in [MtxModel::Mtx500, MtxModel::Mtx512] {
+            let mut guest = vec![0xf3]; // DI
+            for (value, _) in operations {
+                if let Some(value) = value {
+                    guest.extend([0x3e, value, 0xd3, 0x06]); // LD A,n; OUT ($06),A
+                } else {
+                    guest.extend([0xdb, 0x03]); // IN A,($03)
+                }
+                guest.extend([0; 16]); // Leave the PSG READY interval clear.
+            }
+            guest.push(0x76); // HALT
+            let mut rom = vec![0; 0x4000];
+            rom[..guest.len()].copy_from_slice(&guest);
+            let mut machine = Mtx::new(rom, model).expect("guest ROM");
+            machine.start_io_trace();
+            let mut observed = Vec::new();
+            for _ in 0..1_000 {
+                machine.advance_tstates(1);
+                let trace = machine.io_trace.as_ref().expect("trace enabled");
+                if trace.len() > observed.len() {
+                    let event = &trace[observed.len()];
+                    assert_eq!(trace.len(), observed.len() + 1);
+                    let (value, _) = operations[observed.len()];
+                    assert_eq!(event.write, value.is_some());
+                    assert_eq!(event.value, value.unwrap_or(0x03));
+                    let mut state = Vec::new();
+                    machine.psg.save_state(&mut state);
+                    observed.push((
+                        u16::from_le_bytes([state[0], state[1]]),
+                        u16::from_le_bytes([state[2], state[3]]),
+                        state[15],
+                    ));
+                    if observed.len() == operations.len() {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(
+                observed,
+                operations.map(|(_, expected)| expected),
+                "{model:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn snapshot_preserves_a_pending_sound_byte_and_its_audio_continuation() {
+        for model in [MtxModel::Mtx500, MtxModel::Mtx512] {
+            let mut live = Mtx::new(trap_rom(), model).expect("guest ROM");
+            live.io_write(0x8506, 0x85);
+            live.io_write(0x8706, 0x87);
+            let saved = postcard::to_allocvec(&live).expect("save before the strobe");
+            let mut restored: Mtx = postcard::from_bytes(&saved).expect("restore pending latch");
+
+            // Compare the complete board's audio to the chip driven at 4 MHz
+            // with exactly one input clock per elapsed Z80 T-state.
+            let mut chip = Sn76489::new(4_000_000, NoiseLfsr::Tms15);
+            chip.write(0x87);
+            chip.write(0x00);
+            chip.write(0x90);
+            for machine in [&mut live, &mut restored] {
+                assert_eq!(machine.io_read(0xab03), 0x03);
+                machine.io_write(0x06, 0x00);
+                machine.io_read(0x03);
+                machine.io_write(0x06, 0x90);
+                machine.io_read(0x03);
+                machine.advance_tstates(40_000);
+            }
+            for _ in 0..40_000 {
+                chip.tick();
+            }
+            let expected = chip.take_buffer();
+            assert_eq!(expected.len(), 480);
+            assert!(expected.iter().any(|sample| sample.abs() > 0.01));
+            assert_eq!(live.take_audio_buffer(), expected);
+            assert_eq!(restored.take_audio_buffer(), expected);
+        }
     }
 
     /// Save-state must capture LIVE machine state (Z80 + TMS9918 VDP + SN76489
