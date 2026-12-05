@@ -2,7 +2,7 @@
 
 use emu198x_shell::{
     CapabilitySet, ClockDesc, ClockRate, Family, FirmwareRequirement, MachineId, MachineProfile,
-    ProfileId, Region, known_capability,
+    MediaKind, MediaSlot, ProfileId, Region, WritebackPolicy, known_capability,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,6 +76,8 @@ impl Model {
     }
 }
 
+pub(crate) const RUN_SLOT: &str = "program-1";
+
 pub const ROM_FIRMWARE_ID: &str = "memotech-mtx-rom";
 
 #[must_use]
@@ -100,7 +102,13 @@ pub fn profile_for(model: Model) -> MachineProfile {
             "MTX OS + BASIC ROM (16 KB)",
             false,
         )],
-        media_slots: vec![],
+        media_slots: vec![MediaSlot::new(
+            RUN_SLOT,
+            "RUN program",
+            MediaKind::Program,
+            false,
+            WritebackPolicy::InMemoryOnly,
+        )],
         capabilities: CapabilitySet::with_all([
             known_capability(emu198x_shell::capability::ids::AUDIO_OUTPUT),
             known_capability("variant-switch"),
