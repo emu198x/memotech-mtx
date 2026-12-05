@@ -26,3 +26,4 @@ jobs:
       DISCORD_RELEASE_WEBHOOK_ALL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_ALL }}
     with:
       announce: true
+      linux-packages: pkg-config libasound2-dev libudev-dev
