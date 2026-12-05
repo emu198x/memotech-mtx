@@ -51,6 +51,8 @@ pub use emu198x_ti_tms9918::Tms9918;
 pub use input::MtxKey;
 pub use keyboard::KeyboardState;
 
+mod cassette;
+
 use emu198x_ti_sn76489::{NoiseLfsr, Sn76489};
 use emu198x_ti_tms9918::VdpRegion;
 use emu198x_z80_cadence::Z80Machine;
@@ -65,6 +67,7 @@ const CPU_CLOCK_HZ: u64 = 4_000_000;
 /// `memu.c` routes the VDP frame interrupt through `ctc_trigger(0)` — channel 0 —
 /// and the OS programs that channel (and the rest) at ports `$08-$0B`.
 const VDP_INT_CTC_CHANNEL: u8 = 0;
+const CASSETTE_CTC_CHANNEL: u8 = 3;
 
 /// MTX model selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +131,7 @@ pub struct Mtx {
     /// When `Some`, every I/O port access is appended here (debug trace).
     #[serde(skip)]
     io_trace: Option<Vec<IoEvent>>,
+    cassette: Option<cassette::CassetteInput>,
 }
 
 /// Where a Z80 address resolves under the current paging byte.
@@ -177,6 +181,7 @@ impl Mtx {
             frame_count: 0,
             prev_opcode_ed: false,
             io_trace: None,
+            cassette: None,
         })
     }
 
@@ -398,6 +403,12 @@ impl Mtx {
         }
     }
 
+    /// Insert the bytes carried by an MTX cassette. Playback begins when
+    /// the guest enables its remote cassette control.
+    pub fn insert_tape(&mut self, bytes: Vec<u8>) {
+        self.cassette = Some(cassette::CassetteInput::new(bytes));
+    }
+
     fn io_write(&mut self, port: u16, value: u8) {
         match (port & 0xFF) as u8 {
             0x00 => self.page_reg = value,
@@ -407,7 +418,16 @@ impl Mtx {
             0x05 => self.kbd_drive = value, // keyboard column drive
             0x06 => self.psg.write(value),  // SN76489 sound
             0x08..=0x0B => self.ctc.write((port & 0x03) as u8, value), // Z80 CTC
-            _ => {}                         // PIO/DART writes: ignore for now
+            0x1F => {
+                if let Some(cassette) = &mut self.cassette {
+                    match value {
+                        0xAA => cassette.start(),
+                        0x55 => cassette.stop(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {} // PIO/DART writes: ignore for now
         }
     }
 
@@ -550,6 +570,9 @@ impl Z80Machine for Mtx {
         // level of the active-low /INT pin. MAME's MTX driver likewise
         // inverts the VDP callback before feeding CTC TRG0.
         self.ctc.set_trg(VDP_INT_CTC_CHANNEL, !self.vdp.interrupt);
+        if let Some(cassette) = &mut self.cassette {
+            self.ctc.set_trg(CASSETTE_CTC_CHANNEL, !cassette.tick());
+        }
         self.ctc.tick();
     }
 

@@ -11,7 +11,6 @@ fn runtime(model: Model) -> MtxRuntime {
 fn unsupported_media_does_not_report_success_or_change_live_state() {
     for model in Model::ALL {
         for kind in [
-            MediaKind::Tape,
             MediaKind::Disk,
             MediaKind::Cartridge,
             MediaKind::Optical,
@@ -162,4 +161,39 @@ fn firmware_without_the_basic_entry_does_not_replace_the_running_machine() {
         Err(MachineError::InvalidMedia { .. })
     ));
     assert!(runtime.snapshot().expect("rejected state") == before);
+}
+
+#[test]
+fn rejected_cassette_media_preserves_the_live_machine() {
+    let mut runtime = runtime(Model::Mtx512);
+    let before = runtime.snapshot().expect("initial state");
+    let mut media = MediaSet::new();
+    media.push(MediaImage::new("tape-1", MediaKind::Tape, &[0xff]));
+    assert!(matches!(
+        runtime.load_media(&media),
+        Err(MachineError::InvalidMedia { .. })
+    ));
+    let mut media = MediaSet::new();
+    media.push(MediaImage::new("program-1", MediaKind::Tape, &[0xff]));
+    assert!(matches!(
+        runtime.load_media(&media),
+        Err(MachineError::UnknownMediaSlot { .. })
+    ));
+    assert_eq!(runtime.snapshot().expect("live state"), before);
+}
+
+#[test]
+fn version_five_snapshots_restore_with_no_cassette() {
+    let model = Model::Mtx512;
+    for old in [runtime(model), MtxRuntime::blank(model)] {
+        let current = old.snapshot().expect("version six");
+        let mut legacy = current.clone();
+        legacy[0] = 5;
+        if old.machine().is_some() {
+            assert_eq!(legacy.pop(), Some(0), "cassette option is empty");
+        }
+        let mut restored = MtxRuntime::blank(model);
+        restored.restore(&legacy).expect("version five");
+        assert_eq!(restored.snapshot().expect("re-encoded state"), current);
+    }
 }
