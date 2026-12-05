@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.9](https://github.com/emu198x/memotech-mtx/compare/emu198x-machine-memotech-mtx-v0.48.8...emu198x-machine-memotech-mtx-v0.48.9) - 2026-12-05
+
+### Added
+
+- *(mtx)* quick-load RUN programs after BASIC starts
+
 ### Changed
 
 - First release under the `emu198x-machine-memotech-mtx` name. Until now the crate was
