@@ -8,10 +8,10 @@ use emu198x_shell::{
 };
 
 use crate::input::apply_input_event;
-use crate::profiles::{Model, ROM_FIRMWARE_ID, RUN_SLOT, profile_for};
+use crate::profiles::{Model, ROM_FIRMWARE_ID, RUN_SLOT, TAPE_SLOT, profile_for};
 use crate::snapshot;
 use emu198x_shell::display::Display;
-use format198x_memotech_mtx_mtx::RunProgram;
+use format198x_memotech_mtx_mtx::{RunProgram, TapeImage};
 
 const ROM_SIZE: usize = 16 * 1024;
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -332,22 +332,43 @@ impl MachineCore for MtxRuntime {
         let Some((image, additional)) = media.images.split_first() else {
             return Ok(());
         };
-        if image.kind != MediaKind::Program {
-            return Err(MachineError::UnsupportedMediaKind { kind: image.kind });
-        }
-        if image.slot != RUN_SLOT {
+        let slot = match image.kind {
+            MediaKind::Program => RUN_SLOT,
+            MediaKind::Tape => TAPE_SLOT,
+            kind => return Err(MachineError::UnsupportedMediaKind { kind }),
+        };
+        if image.slot != slot {
             return Err(MachineError::UnknownMediaSlot {
                 slot: image.slot.to_string(),
             });
         }
         let invalid = |reason| MachineError::InvalidMedia {
-            slot: RUN_SLOT.to_owned(),
+            slot: slot.to_owned(),
             reason,
         };
         if !additional.is_empty() {
             return Err(invalid(
-                "supply one startup RUN program at a time".to_owned(),
+                "supply one RUN program or cassette at a time".to_owned(),
             ));
+        }
+        if image.kind == MediaKind::Tape {
+            let mut tape = TapeImage::parse(image.bytes).map_err(|err| invalid(err.to_string()))?;
+            // A headerless dump still needs a name block on the wire for
+            // stock BASIC's LOAD "". Preserve the bytes of any existing header.
+            let bytes = if tape.name.is_none() {
+                tape.name = Some(String::new());
+                tape.encode().map_err(|err| invalid(err.to_string()))?
+            } else {
+                image.bytes.to_vec()
+            };
+            let machine = self
+                .machine
+                .as_mut()
+                .ok_or_else(|| MachineError::MissingFirmware {
+                    id: ROM_FIRMWARE_ID.to_owned(),
+                })?;
+            machine.insert_tape(bytes);
+            return Ok(());
         }
         let program = RunProgram::parse(image.bytes).map_err(|err| invalid(err.to_string()))?;
         let rom = self

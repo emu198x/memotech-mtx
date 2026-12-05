@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::MtxRuntime;
 
+/// Version 6 appends the mounted cassette and its live playback position.
+///
 /// Bumped to 5 when the TMS9918 began holding a CPU access until its VRAM
 /// access window. The live chip now carries that pending access, so an older
 /// payload decodes the fields after it at the wrong offsets.
@@ -21,11 +23,12 @@ use crate::runtime::MtxRuntime;
 /// holds a 240-line buffer that a version-4 PAL machine would never allocate.
 /// Restoring it would resume into a geometry the machine disagrees with, and
 /// silently — so the version check rejects it instead.
-const SNAPSHOT_VERSION: u16 = 5;
+const SNAPSHOT_VERSION: u16 = 6;
+const PREVIOUS_SNAPSHOT_VERSION: u16 = 5;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
 #[derive(Serialize)]
-struct MtxRuntimeSnapshotRefV3<'a> {
+struct MtxRuntimeSnapshotRef<'a> {
     version: u16,
     time: u64,
     model_id: &'a str,
@@ -34,15 +37,16 @@ struct MtxRuntimeSnapshotRefV3<'a> {
 
 /// Owning envelope used during decode.
 #[derive(Deserialize)]
-struct MtxRuntimeSnapshotV3 {
-    version: u16,
+struct MtxRuntimeSnapshot {
+    #[serde(rename = "version")]
+    _version: u16,
     time: u64,
     model_id: String,
     machine: Option<Mtx>,
 }
 
 pub(crate) fn encode(runtime: &MtxRuntime) -> Result<Vec<u8>, MachineError> {
-    let snapshot = MtxRuntimeSnapshotRefV3 {
+    let snapshot = MtxRuntimeSnapshotRef {
         version: SNAPSHOT_VERSION,
         time: runtime.time().get(),
         model_id: runtime.model().model_id(),
@@ -59,16 +63,32 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
             reason: format!("decode failed: {reason}"),
         }
     })?;
-    if version != SNAPSHOT_VERSION {
-        return Err(MachineError::InvalidSnapshot {
-            reason: format!("unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"),
-        });
-    }
-    let snapshot: MtxRuntimeSnapshotV3 =
-        postcard::from_bytes(bytes).map_err(|reason| MachineError::InvalidSnapshot {
-            reason: format!("decode failed: {reason}"),
-        })?;
-    debug_assert_eq!(snapshot.version, SNAPSHOT_VERSION);
+    let invalid = |reason: postcard::Error| MachineError::InvalidSnapshot {
+        reason: format!("decode failed: {reason}"),
+    };
+    let snapshot: MtxRuntimeSnapshot = match version {
+        SNAPSHOT_VERSION => postcard::from_bytes(bytes).map_err(invalid)?,
+        PREVIOUS_SNAPSHOT_VERSION => {
+            // The machine is the final field in v5, and v6 appends an optional
+            // cassette to it. The postcard Option tag is 0 or 1.
+            let ((_, _, _, has_machine), _) =
+                postcard::take_from_bytes::<(u16, u64, &str, bool)>(bytes).map_err(invalid)?;
+            if has_machine {
+                let mut migrated = bytes.to_vec();
+                migrated.push(0); // No cassette was mounted in a v5 snapshot.
+                postcard::from_bytes(&migrated).map_err(invalid)?
+            } else {
+                postcard::from_bytes(bytes).map_err(invalid)?
+            }
+        }
+        _ => {
+            return Err(MachineError::InvalidSnapshot {
+                reason: format!(
+                    "unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"
+                ),
+            });
+        }
+    };
     if snapshot.model_id != runtime.model().model_id() {
         return Err(MachineError::InvalidSnapshot {
             reason: format!(
