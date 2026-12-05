@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::MtxRuntime;
 
+/// Version 8 appends the PSG data latch.
 /// Version 7 appends the recorder and its live output state.
 /// Version 6 appends the mounted cassette and its live playback position.
 ///
@@ -24,7 +25,7 @@ use crate::runtime::MtxRuntime;
 /// holds a 240-line buffer that a version-4 PAL machine would never allocate.
 /// Restoring it would resume into a geometry the machine disagrees with, and
 /// silently — so the version check rejects it instead.
-const SNAPSHOT_VERSION: u16 = 7;
+const SNAPSHOT_VERSION: u16 = 8;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
 #[derive(Serialize)]
@@ -68,9 +69,9 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
     };
     let snapshot: MtxRuntimeSnapshot = match version {
         SNAPSHOT_VERSION => postcard::from_bytes(bytes).map_err(invalid)?,
-        5 | 6 => {
-            // The machine is the last envelope field. Versions 6 and 7
-            // each appended an optional device to it.
+        5..=7 => {
+            // The machine is the last envelope field. Append fields that
+            // did not exist in the saved version.
             let ((_, _, _, has_machine), _) =
                 postcard::take_from_bytes::<(u16, u64, &str, bool)>(bytes).map_err(invalid)?;
             if has_machine {
@@ -78,7 +79,10 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
                 if version == 5 {
                     migrated.push(0); // No mounted cassette.
                 }
-                migrated.push(0); // No recorder.
+                if version < 7 {
+                    migrated.push(0); // No recorder.
+                }
+                migrated.push(0); // Initial PSG latch value.
                 postcard::from_bytes(&migrated).map_err(invalid)?
             } else {
                 postcard::from_bytes(bytes).map_err(invalid)?
