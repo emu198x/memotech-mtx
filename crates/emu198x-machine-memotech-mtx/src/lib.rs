@@ -180,6 +180,62 @@ impl Mtx {
         })
     }
 
+    /// Boot the OS and BASIC, then quick-load a direct machine-code program.
+    /// The caller supplies the load address and bytes from the RUN container.
+    ///
+    /// # Errors
+    /// Rejects invalid firmware, unmapped or empty destinations, and firmware
+    /// that does not reach the stock BASIC keyboard input routine.
+    pub fn with_run_program(
+        rom: Vec<u8>,
+        model: MtxModel,
+        base: u16,
+        code: &[u8],
+    ) -> Result<Self, String> {
+        const BASIC_INPUT: u16 = 0x3627;
+        let mut machine = Self::new(rom, model)?;
+        let start = usize::from(base);
+        let end = start
+            .checked_add(code.len())
+            .filter(|&end| end <= 0x10000 && end > start)
+            .ok_or_else(|| {
+                "RUN needs a nonempty destination within the 16-bit address space".to_owned()
+            })?;
+        let addresses = start..end;
+        if addresses
+            .clone()
+            .any(|address| !matches!(machine.resolve(address as u16), Cell::Ram(_)))
+        {
+            return Err("RUN destination is outside fitted RAM in the startup map".to_owned());
+        }
+        // The stock BASIC entry is OUT ($05),A. Check the ROM before using
+        // its instruction boundary as the host handoff.
+        if machine.mem_read(BASIC_INPUT) != 0xd3 || machine.mem_read(BASIC_INPUT + 1) != 0x05 {
+            return Err(
+                "RUN quick-load requires the stock BASIC input routine at $3627".to_owned(),
+            );
+        }
+        for _ in 0..CPU_CLOCK_HZ {
+            if machine.page_reg == 0
+                && machine.cpu.at_execution_boundary()
+                && machine.cpu.regs.pc == BASIC_INPUT
+            {
+                for (address, &byte) in addresses.zip(code) {
+                    machine.mem_write(address as u16, byte);
+                }
+                machine.cpu.regs.pc = base;
+                machine.cpu.restart_at_instruction_boundary();
+                // The host did not request the audio from the boot interval.
+                machine.take_audio_buffer();
+                return Ok(machine);
+            }
+            if machine.tick_cpu() {
+                machine.frame_count += 1;
+            }
+        }
+        Err("BASIC did not reach its input routine within one emulated second".to_owned())
+    }
+
     pub fn run_frame(&mut self) -> u64 {
         let start = self.master_clock;
         while !self.tick_cpu() {

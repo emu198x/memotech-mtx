@@ -3,14 +3,15 @@
 use emu198x_machine_memotech_mtx::{Mtx, MtxModel};
 use emu198x_shell::{
     AudioPacket, CapabilitySet, ControlCommand, FirmwareSet, FramePacket, HostIo, MachineCore,
-    MachineError, MachineProfile, MachineTime, MediaSet, PixelFormat, ResetKind, RunResult,
-    StopReason,
+    MachineError, MachineProfile, MachineTime, MediaKind, MediaSet, PixelFormat, ResetKind,
+    RunResult, StopReason,
 };
 
 use crate::input::apply_input_event;
-use crate::profiles::{Model, ROM_FIRMWARE_ID, profile_for};
+use crate::profiles::{Model, ROM_FIRMWARE_ID, RUN_SLOT, profile_for};
 use crate::snapshot;
 use emu198x_shell::display::Display;
+use format198x_memotech_mtx_mtx::RunProgram;
 
 const ROM_SIZE: usize = 16 * 1024;
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -182,14 +183,11 @@ impl MtxRuntime {
             self.machine = None;
             return Ok(());
         };
-        let mtx_model = match self.model {
-            Model::Mtx500 => MtxModel::Mtx500,
-            Model::Mtx512 => MtxModel::Mtx512,
-        };
-        let machine = Mtx::new(rom, mtx_model).map_err(|reason| MachineError::InvalidFirmware {
-            id: ROM_FIRMWARE_ID.to_owned(),
-            reason,
-        })?;
+        let machine =
+            Mtx::new(rom, self.board_model()).map_err(|reason| MachineError::InvalidFirmware {
+                id: ROM_FIRMWARE_ID.to_owned(),
+                reason,
+            })?;
         let width = machine.framebuffer_width();
         let height = machine.framebuffer_height();
         self.rgba_width = width;
@@ -198,6 +196,13 @@ impl MtxRuntime {
         self.machine = Some(machine);
         self.update_rgba_framebuffer();
         Ok(())
+    }
+
+    fn board_model(&self) -> MtxModel {
+        match self.model {
+            Model::Mtx500 => MtxModel::Mtx500,
+            Model::Mtx512 => MtxModel::Mtx512,
+        }
     }
 
     fn update_rgba_framebuffer(&mut self) {
@@ -324,9 +329,43 @@ impl MachineCore for MtxRuntime {
         self.time = MachineTime::default();
     }
     fn load_media(&mut self, media: &MediaSet<'_>) -> Result<(), MachineError> {
-        if let Some(image) = media.images.first() {
+        let Some((image, additional)) = media.images.split_first() else {
+            return Ok(());
+        };
+        if image.kind != MediaKind::Program {
             return Err(MachineError::UnsupportedMediaKind { kind: image.kind });
         }
+        if image.slot != RUN_SLOT {
+            return Err(MachineError::UnknownMediaSlot {
+                slot: image.slot.to_string(),
+            });
+        }
+        let invalid = |reason| MachineError::InvalidMedia {
+            slot: RUN_SLOT.to_owned(),
+            reason,
+        };
+        if !additional.is_empty() {
+            return Err(invalid(
+                "supply one startup RUN program at a time".to_owned(),
+            ));
+        }
+        let program = RunProgram::parse(image.bytes).map_err(|err| invalid(err.to_string()))?;
+        let rom = self
+            .rom_bytes
+            .as_ref()
+            .ok_or_else(|| MachineError::MissingFirmware {
+                id: ROM_FIRMWARE_ID.to_owned(),
+            })?;
+        let machine = Mtx::with_run_program(
+            rom.clone(),
+            self.board_model(),
+            program.code_base,
+            &program.code,
+        )
+        .map_err(invalid)?;
+        self.time = MachineTime::new(machine.master_clock());
+        self.controller_cache = crate::input::ControllerCache::default();
+        self.set_machine(Some(machine));
         Ok(())
     }
     fn run_frame(&mut self, host: &mut HostIo<'_>) -> Result<RunResult, MachineError> {

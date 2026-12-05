@@ -16,7 +16,6 @@ fn unsupported_media_does_not_report_success_or_change_live_state() {
             MediaKind::Cartridge,
             MediaKind::Optical,
             MediaKind::Snapshot,
-            MediaKind::Program,
         ] {
             let mut runtime = runtime(model);
             let before = runtime.snapshot().expect("live machine should snapshot");
@@ -54,4 +53,113 @@ fn an_empty_media_set_preserves_the_live_machine() {
             before
         );
     }
+}
+
+fn marker_program(base: u16) -> Vec<u8> {
+    // DI; LD A,$5A; LD ($E100),A; HALT.
+    let mut image = Vec::from(base.to_le_bytes());
+    image.extend([7, 0, 0xf3, 0x3e, 0x5a, 0x32, 0, 0xe1, 0x76]);
+    image
+}
+
+fn run_marker(runtime: &mut MtxRuntime, base: u16) {
+    use emu198x_shell::{HostIo, NullAudioSink, NullFrameSink, NullTraceSink};
+    let bytes = marker_program(base);
+    let mut media = MediaSet::new();
+    media.push(MediaImage::new("program-1", MediaKind::Program, &bytes));
+    let slot = runtime
+        .profile()
+        .media_slots
+        .iter()
+        .find(|slot| slot.id == "program-1");
+    assert!(slot.is_some_and(|slot| slot.kind == MediaKind::Program));
+
+    runtime
+        .load_media(&media)
+        .expect("load RUN through the runtime");
+    let machine = runtime.machine().expect("machine booted");
+    assert_eq!(machine.cpu().regs.pc, base);
+    assert_eq!(machine.peek(0xe100), 0, "marker code has not run yet");
+    let mut host = HostIo {
+        input_events: &[],
+        audio_sink: &mut NullAudioSink,
+        frame_sink: &mut NullFrameSink,
+        trace_sink: &mut NullTraceSink,
+    };
+    runtime.run_frame(&mut host).expect("execute RAM program");
+    assert_eq!(runtime.machine().expect("machine").peek(0xe100), 0x5a);
+}
+
+fn synthetic_basic() -> Vec<u8> {
+    let mut rom = vec![0; 16 * 1024];
+    rom[..3].copy_from_slice(&[0xc3, 0x27, 0x36]); // JP $3627.
+    rom[0x3627..0x3629].copy_from_slice(&[0xd3, 0x05]); // OUT ($05),A.
+    rom
+}
+
+#[test]
+fn run_executes_from_mapped_ram_on_both_profiles() {
+    for (model, base) in [(Model::Mtx500, 0xe000), (Model::Mtx512, 0x4000)] {
+        let mut runtime = MtxRuntime::new(model, synthetic_basic()).expect("firmware");
+        run_marker(&mut runtime, base);
+    }
+}
+
+#[test]
+#[ignore = "FIXTURE: needs local stock MTX OS+BASIC+ASSEM ROM"]
+fn run_executes_after_stock_basic_has_started_on_both_models() {
+    let path = std::env::var_os("EMU198X_MTX_ROM")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").expect("home"))
+                .join(".emu198x/roms/memotech-mtx/mtx.rom")
+        });
+    let rom = std::fs::read(path).expect("stock ROM");
+    for model in Model::ALL {
+        let mut runtime = MtxRuntime::new(model, rom.clone()).expect("firmware");
+        run_marker(&mut runtime, 0xe000);
+        assert!(runtime.time().get() > 1_000_000, "booted stock BASIC");
+    }
+}
+
+#[test]
+fn rejected_run_media_preserves_the_live_machine() {
+    let mut runtime = MtxRuntime::new(Model::Mtx500, synthetic_basic()).expect("firmware");
+    let before = runtime.snapshot().expect("initial state");
+    for bytes in [
+        vec![0; 2],
+        vec![0, 0xe0, 0, 0],
+        marker_program(0x4000),
+        marker_program(0xffff),
+    ] {
+        let mut media = MediaSet::new();
+        media.push(MediaImage::new("program-1", MediaKind::Program, &bytes));
+        assert!(matches!(
+            runtime.load_media(&media),
+            Err(MachineError::InvalidMedia { .. })
+        ));
+        assert!(runtime.snapshot().expect("rejected state") == before);
+    }
+    let bytes = marker_program(0xe000);
+    let mut media = MediaSet::new();
+    media.push(MediaImage::new("wrong", MediaKind::Program, &bytes));
+    assert!(matches!(
+        runtime.load_media(&media),
+        Err(MachineError::UnknownMediaSlot { .. })
+    ));
+    assert!(runtime.snapshot().expect("rejected state") == before);
+}
+
+#[test]
+fn firmware_without_the_basic_entry_does_not_replace_the_running_machine() {
+    let mut runtime = runtime(Model::Mtx500);
+    let before = runtime.snapshot().expect("initial state");
+    let bytes = marker_program(0xe000);
+    let mut media = MediaSet::new();
+    media.push(MediaImage::new("program-1", MediaKind::Program, &bytes));
+    assert!(matches!(
+        runtime.load_media(&media),
+        Err(MachineError::InvalidMedia { .. })
+    ));
+    assert!(runtime.snapshot().expect("rejected state") == before);
 }
