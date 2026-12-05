@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::MtxRuntime;
 
+/// Version 7 appends the recorder and its live output state.
 /// Version 6 appends the mounted cassette and its live playback position.
 ///
 /// Bumped to 5 when the TMS9918 began holding a CPU access until its VRAM
@@ -23,8 +24,7 @@ use crate::runtime::MtxRuntime;
 /// holds a 240-line buffer that a version-4 PAL machine would never allocate.
 /// Restoring it would resume into a geometry the machine disagrees with, and
 /// silently — so the version check rejects it instead.
-const SNAPSHOT_VERSION: u16 = 6;
-const PREVIOUS_SNAPSHOT_VERSION: u16 = 5;
+const SNAPSHOT_VERSION: u16 = 7;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
 #[derive(Serialize)]
@@ -68,14 +68,17 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
     };
     let snapshot: MtxRuntimeSnapshot = match version {
         SNAPSHOT_VERSION => postcard::from_bytes(bytes).map_err(invalid)?,
-        PREVIOUS_SNAPSHOT_VERSION => {
-            // The machine is the final field in v5, and v6 appends an optional
-            // cassette to it. The postcard Option tag is 0 or 1.
+        5 | 6 => {
+            // The machine is the last envelope field. Versions 6 and 7
+            // each appended an optional device to it.
             let ((_, _, _, has_machine), _) =
                 postcard::take_from_bytes::<(u16, u64, &str, bool)>(bytes).map_err(invalid)?;
             if has_machine {
                 let mut migrated = bytes.to_vec();
-                migrated.push(0); // No cassette was mounted in a v5 snapshot.
+                if version == 5 {
+                    migrated.push(0); // No mounted cassette.
+                }
+                migrated.push(0); // No recorder.
                 postcard::from_bytes(&migrated).map_err(invalid)?
             } else {
                 postcard::from_bytes(bytes).map_err(invalid)?

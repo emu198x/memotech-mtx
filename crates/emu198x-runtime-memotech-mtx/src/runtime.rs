@@ -389,6 +389,38 @@ impl MachineCore for MtxRuntime {
         self.set_machine(Some(machine));
         Ok(())
     }
+    fn export_media(&self, slot: &str, format: &str) -> Result<Vec<u8>, MachineError> {
+        if slot != TAPE_SLOT {
+            return Err(MachineError::UnknownMediaSlot {
+                slot: slot.to_owned(),
+            });
+        }
+        let invalid = |reason: &str| MachineError::InvalidMedia {
+            slot: slot.to_owned(),
+            reason: reason.to_owned(),
+        };
+        if format != "mtx" {
+            return Err(invalid("cassette recordings export as mtx"));
+        }
+        let [header, system, program, trailer] = self
+            .machine
+            .as_ref()
+            .and_then(Mtx::recorded_tape_blocks)
+            .ok_or_else(|| invalid("no complete cassette recording"))?;
+        if header.len() != 20 || trailer.as_slice() != [0xff] {
+            return Err(invalid("recording is not a stock BASIC cassette"));
+        }
+        // A stock cassette name block ends in two padding bytes. The
+        // interchange image carries the first 18 bytes of the block.
+        let bytes = [&header[..18], system, program, trailer].concat();
+        let tape = TapeImage::parse(&bytes).map_err(|err| invalid(&err.to_string()))?;
+        if tape.system_variables.len() != system.len() {
+            return Err(invalid(
+                "recorded system-variable block has the wrong length",
+            ));
+        }
+        Ok(bytes)
+    }
     fn run_frame(&mut self, host: &mut HostIo<'_>) -> Result<RunResult, MachineError> {
         self.run_window(MachineTime::new(u64::MAX), true, host)
     }

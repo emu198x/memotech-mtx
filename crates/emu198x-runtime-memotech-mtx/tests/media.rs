@@ -183,17 +183,21 @@ fn rejected_cassette_media_preserves_the_live_machine() {
 }
 
 #[test]
-fn version_five_snapshots_restore_with_no_cassette() {
+fn old_snapshots_restore_with_no_cassette_or_recording() {
     let model = Model::Mtx512;
     for old in [runtime(model), MtxRuntime::blank(model)] {
-        let current = old.snapshot().expect("version six");
-        let mut legacy = current.clone();
-        legacy[0] = 5;
-        if old.machine().is_some() {
-            assert_eq!(legacy.pop(), Some(0), "cassette option is empty");
+        let current = old.snapshot().expect("version seven");
+        for version in [5u8, 6] {
+            let mut legacy = current.clone();
+            legacy[0] = version;
+            if old.machine().is_some() {
+                for _ in version..7 {
+                    assert_eq!(legacy.pop(), Some(0), "cassette option is empty");
+                }
+            }
+            let mut restored = MtxRuntime::blank(model);
+            restored.restore(&legacy).expect("old snapshot");
+            assert_eq!(restored.snapshot().expect("re-encoded state"), current);
         }
-        let mut restored = MtxRuntime::blank(model);
-        restored.restore(&legacy).expect("version five");
-        assert_eq!(restored.snapshot().expect("re-encoded state"), current);
     }
 }

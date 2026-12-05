@@ -39,7 +39,7 @@
 //! | `$00`     | read/write | Paging byte (W) / Centronics status, no printer (R) |
 //! | `$01`     | read/write | VDP data                                     |
 //! | `$02`     | read/write | VDP status (R) / register (W)                |
-//! | `$03`     | read/write | `snd_in3` = `0x03` (R) / cassette out, not fitted (W) |
+//! | `$03`     | read/write | `snd_in3` = `0x03` (R) / cassette out (W) |
 //! | `$05`     | read/write | Keyboard column drive (W) / sense low (R)    |
 //! | `$06`     | read/write | SN76489 PSG (W) / keyboard sense high + country code (R) |
 //! | `$08-$0B` | read/write | Z80 CTC (VDP `/INT` → channel 0)             |
@@ -52,6 +52,7 @@ pub use input::MtxKey;
 pub use keyboard::KeyboardState;
 
 mod cassette;
+mod cassette_output;
 
 use emu198x_ti_sn76489::{NoiseLfsr, Sn76489};
 use emu198x_ti_tms9918::VdpRegion;
@@ -132,6 +133,7 @@ pub struct Mtx {
     #[serde(skip)]
     io_trace: Option<Vec<IoEvent>>,
     cassette: Option<cassette::CassetteInput>,
+    cassette_output: Option<cassette_output::CassetteOutput>,
 }
 
 /// Where a Z80 address resolves under the current paging byte.
@@ -182,6 +184,7 @@ impl Mtx {
             prev_opcode_ed: false,
             io_trace: None,
             cassette: None,
+            cassette_output: None,
         })
     }
 
@@ -409,24 +412,44 @@ impl Mtx {
         self.cassette = Some(cassette::CassetteInput::new(bytes));
     }
 
+    /// The four wire blocks from the last complete stock BASIC cassette SAVE.
+    #[must_use]
+    pub fn recorded_tape_blocks(&self) -> Option<&[Vec<u8>; 4]> {
+        self.cassette_output.as_ref()?.completed()
+    }
+
     fn io_write(&mut self, port: u16, value: u8) {
         match (port & 0xFF) as u8 {
             0x00 => self.page_reg = value,
             0x01 => self.vdp.write_data(value),
             0x02 => self.vdp.write_control(value),
-            0x03 => {}                      // cassette out — not fitted
+            0x03 => {
+                if let Some(output) = &mut self.cassette_output {
+                    output.write(self.master_clock, value & 1 != 0);
+                }
+            }
             0x05 => self.kbd_drive = value, // keyboard column drive
             0x06 => self.psg.write(value),  // SN76489 sound
             0x08..=0x0B => self.ctc.write((port & 0x03) as u8, value), // Z80 CTC
-            0x1F => {
-                if let Some(cassette) = &mut self.cassette {
-                    match value {
-                        0xAA => cassette.start(),
-                        0x55 => cassette.stop(),
-                        _ => {}
+            0x1F => match value {
+                0xAA => {
+                    self.cassette_output
+                        .get_or_insert_with(Default::default)
+                        .start();
+                    if let Some(cassette) = &mut self.cassette {
+                        cassette.start();
                     }
                 }
-            }
+                0x55 => {
+                    if let Some(output) = &mut self.cassette_output {
+                        output.stop();
+                    }
+                    if let Some(cassette) = &mut self.cassette {
+                        cassette.stop();
+                    }
+                }
+                _ => {}
+            },
             _ => {} // PIO/DART writes: ignore for now
         }
     }
@@ -570,6 +593,11 @@ impl Z80Machine for Mtx {
         // level of the active-low /INT pin. MAME's MTX driver likewise
         // inverts the VDP callback before feeding CTC TRG0.
         self.ctc.set_trg(VDP_INT_CTC_CHANNEL, !self.vdp.interrupt);
+        // The MTX Operator's Manual, appendix 10, gives both inputs
+        // the same 4 MHz / 13 clock. Stock SAVE counts it on channel 1.
+        let divided_clock = self.master_clock % 13 < 6;
+        self.ctc.set_trg(1, divided_clock);
+        self.ctc.set_trg(2, divided_clock);
         if let Some(cassette) = &mut self.cassette {
             self.ctc.set_trg(CASSETTE_CTC_CHANNEL, !cassette.tick());
         }
