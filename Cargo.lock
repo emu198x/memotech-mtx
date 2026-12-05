@@ -196,7 +196,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "emu198x-machine-memotech-mtx"
-version = "0.48.11"
+version = "0.48.12"
 dependencies = [
  "emu198x-ti-sn76489",
  "emu198x-ti-tms9918",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-runtime-memotech-mtx"
-version = "0.48.11"
+version = "0.48.12"
 dependencies = [
  "emu198x-machine-memotech-mtx",
  "emu198x-shell",
