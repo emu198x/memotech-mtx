@@ -96,6 +96,8 @@ fn falling_vdp_assertions_reach_im2_and_reti_rearms_the_next_frame() {
                 postcard::from_bytes(&saved).expect("restore live CTC");
             ctc.write(1, 0xD5);
             ctc.write(1, 1);
+            ctc.set_trg(1, false);
+            ctc.tick();
             ctc.set_trg(1, true);
             ctc.tick();
             assert!(ctc.interrupt(), "RETI must release lower-priority channels");
