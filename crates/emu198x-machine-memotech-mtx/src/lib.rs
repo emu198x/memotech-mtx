@@ -36,13 +36,22 @@
 //!
 //! | Port      | Direction  | Function                                     |
 //! |-----------|------------|----------------------------------------------|
-//! | `$00`     | read/write | Paging byte (W) / Centronics status, no printer (R) |
+//! | `$00`     | read/write | Paging byte (W) / printer STROBE low (R) |
 //! | `$01`     | read/write | VDP data                                     |
 //! | `$02`     | read/write | VDP status (R) / register (W)                |
 //! | `$03`     | read/write | `PSG write strobe, returns `0x03` (R) / cassette out (W) |
+//! | `$04`     | read/write | Printer status and STROBE high (R) / printer data (W) |
 //! | `$05`     | read/write | Keyboard column drive (W) / sense low (R)    |
 //! | `$06`     | read/write | SN76489 PSG (W) / keyboard sense high + country code (R) |
 //! | `$08-$0B` | read/write | Z80 CTC (VDP `/INT` → channel 0)             |
+//!
+//! On hardware, the printer status bits D0–D3 are BUSY, active-low ERROR,
+//! paper empty and SELECT, respectively.
+//!
+//! The printer interface is unmodelled. Reads of `$00` and `$04` return
+//! `$FF` in this implementation. For the hardware port map, see Memotech’s
+//! [*MTX Series Operators Manual*](https://archive.org/details/memotech-mtx-operators-manual),
+//! §9, pp. 248–249.
 
 pub mod input;
 mod keyboard;
@@ -398,7 +407,7 @@ impl Mtx {
 
     fn io_read(&mut self, port: u16) -> u8 {
         match (port & 0xFF) as u8 {
-            0x00 => 0xFF, // Centronics status (no printer)
+            0x00 => 0xFF, // Printer STROBE low on hardware (unmodelled)
             0x01 => self.vdp.read_data(),
             0x02 => self.vdp.read_status(),
             0x03 => {
