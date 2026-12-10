@@ -7,7 +7,7 @@
 //! collapse.
 //!
 //! # The Memotech MTX
-//:
+//!
 //! UK-built Z80A home computer from Memotech (1983) — aluminium case,
 //! pro-grade keyboard, MTX BASIC + Noddy + SuperPascal ROMs.
 //! Critically respected; commercially overshadowed by the cheaper
@@ -397,9 +397,9 @@ impl Mtx {
     }
 
     fn mem_write(&mut self, addr: u16, value: u8) {
-        // ROM and unmapped writes drop. (In normal mode a write to
-        // $0000-$1FFF selects a ROM subpage on real hardware; we fit only
-        // subpage 0, so there is nothing to switch.)
+        // ROM and unmapped writes drop. The ROM subpage is chosen by bits
+        // 4-6 of the paging byte (port $00, see `resolve`), not by a write
+        // to $0000-$1FFF.
         if let Cell::Ram(idx) = self.resolve(addr) {
             self.ram[idx] = value;
         }
