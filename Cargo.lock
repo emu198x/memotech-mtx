@@ -316,9 +316,9 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "format198x-memotech-mtx-mtx"
-version = "0.1.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b45148a21f5f80b6fe30e9f1dff3f88a3b20dbdfb39e567504759735130756a"
+checksum = "05571c5d8910924309a6dcecacee84f818aef0bf741bed7912191c0e342f3d49"
 
 [[package]]
 name = "futures-core"
