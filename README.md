@@ -29,6 +29,9 @@ whole address space is RAM.
 
 The crates ship no firmware. The caller supplies the ROM.
 
+The runtime recognises the ROMs in MAME's `mtx512` set by checksum, so it finds
+them in the ROM directory as zips or loose files under any name.
+
 The two models are the same board with different amounts of RAM. The source
 covers nothing beyond them, and I have not checked whether any board revision
 behaves differently.
