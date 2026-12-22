@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.48.12...emu198x-runtime-memotech-mtx-v0.49.0) - 2026-12-22
+
+### Added
+
+- [**breaking**] recognise ROMs by checksum and move to shell 0.45
+
+### Dependencies
+
+- *(deps)* bump format198x-memotech-mtx-mtx from 0.1.0 to 0.2.1
+
 ## [0.48.12](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.48.11...emu198x-runtime-memotech-mtx-v0.48.12) - 2026-12-05
 
 ### Fixed
