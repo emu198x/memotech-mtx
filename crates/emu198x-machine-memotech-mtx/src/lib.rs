@@ -79,6 +79,10 @@ const CPU_CLOCK_HZ: u64 = 4_000_000;
 const VDP_INT_CTC_CHANNEL: u8 = 0;
 const CASSETTE_CTC_CHANNEL: u8 = 3;
 
+/// The clock on CTC channels 1 and 2: 4 MHz / 13, high for the first six.
+const DIVIDED_CLOCK_TSTATES: u64 = 13;
+const DIVIDED_CLOCK_HIGH: u64 = 6;
+
 /// MTX model selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MtxModel {
@@ -258,13 +262,118 @@ impl Mtx {
 
     pub fn run_frame(&mut self) -> u64 {
         let start = self.master_clock;
-        while !self.tick_cpu() {
+        while !self.run_ahead() {
             // The TMS9918A asserts VBlank after active line 192 but does not
             // finish the raster until line 313. A machine frame ends at that
             // raster wrap, not at the earlier interrupt edge.
         }
         self.frame_count += 1;
         self.master_clock - start
+    }
+
+    /// Advance the Z80 alone until a chip could interrupt it or finish the
+    /// frame, or until it uses a port, then bring the chips up to it. At
+    /// least one T-state passes. The result is the same as that many
+    /// [`Self::tick_cpu`]s, including whether the VDP raster wrapped.
+    fn run_ahead(&mut self) -> bool {
+        let quiet = self.quiet_tstates();
+        if quiet == 0 {
+            return self.tick_cpu();
+        }
+        // The CTC's output cannot change before the chips catch up.
+        self.feed_interrupt_pins();
+        for half_cycle in 0..2 * quiet {
+            self.cpu.tick();
+            let request = self.cpu.bus_request();
+            let reaches_a_chip = match request {
+                None | Some(BusOp::MemWrite) => false,
+                // Only the RETI that `handle_bus` watches for.
+                Some(BusOp::MemRead) => {
+                    self.cpu.m1 && self.prev_opcode_ed && self.mem_read(self.cpu.addr) == 0x4D
+                }
+                Some(BusOp::IoRead | BusOp::IoWrite | BusOp::IntAck) => true,
+            };
+            if reaches_a_chip {
+                // The chips tick ahead of the Z80 in each T-state.
+                self.catch_up(half_cycle / 2 + 1);
+                self.handle_bus(request);
+                self.cadence_hc += half_cycle + 1;
+                if half_cycle % 2 == 0 {
+                    self.advance_halfcycles(1);
+                }
+                return false;
+            }
+            self.handle_bus(request);
+        }
+        self.catch_up(quiet);
+        self.cadence_hc += 2 * quiet;
+        false
+    }
+
+    /// How many T-states can pass before one in which the VDP or the CTC
+    /// could interrupt the Z80 or the frame could end.
+    fn quiet_tstates(&self) -> u64 {
+        if self.cadence_hc % 2 != 0
+            // An edge is on its way into the CTC.
+            || self.ctc.sampled_trg(VDP_INT_CTC_CHANNEL) == self.vdp.interrupt
+            || (self.cassette.is_some() && !self.ctc.sampled_trg(CASSETTE_CTC_CHANNEL))
+        {
+            return 0;
+        }
+        let dots = u64::from(self.vdp.quiet_dots());
+        let vdp = ((dots + 1) * CPU_CLOCK_HZ - 1 - self.vdp_accum as u64) / VDP_CLOCK_HZ;
+        // Channels 1 and 2 see one active edge every 13 T-states.
+        let divided = [1, 2]
+            .into_iter()
+            .filter_map(|channel| self.ctc.quiet_edges(channel))
+            .map(|edges| u64::from(edges) * DIVIDED_CLOCK_TSTATES)
+            .min()
+            .unwrap_or(u64::MAX);
+        let tape = self
+            .cassette
+            .as_ref()
+            .map_or(u64::MAX, |tape| tape.quiet_tstates());
+        vdp.min(divided)
+            .min(tape)
+            .min(u64::from(self.ctc.quiet_clocks()))
+    }
+
+    /// Bring the chips `tstates` forward, to where the Z80 is.
+    fn catch_up(&mut self, tstates: u64) {
+        self.psg.run(tstates as u32);
+        if let Some(tape) = &mut self.cassette {
+            tape.run(tstates);
+        }
+        let clocks = self.vdp_accum as u64 + tstates * VDP_CLOCK_HZ;
+        self.vdp_accum = (clocks % CPU_CLOCK_HZ) as i64;
+        self.vdp.run((clocks / CPU_CLOCK_HZ) as u32);
+
+        let end = self.master_clock + tstates;
+        if self.ctc.quiet_edges(1).is_some() || self.ctc.quiet_edges(2).is_some() {
+            // Something counts the divided clock, so give it every edge.
+            while self.master_clock < end {
+                let phase = (self.master_clock + 1) % DIVIDED_CLOCK_TSTATES;
+                let high = phase < DIVIDED_CLOCK_HIGH;
+                let level_ends = if high {
+                    DIVIDED_CLOCK_HIGH
+                } else {
+                    DIVIDED_CLOCK_TSTATES
+                };
+                let run = (level_ends - phase).min(end - self.master_clock);
+                self.set_divided_clock(high);
+                self.ctc.run(run as u32);
+                self.master_clock += run;
+            }
+        } else {
+            self.master_clock = end;
+            self.set_divided_clock(end % DIVIDED_CLOCK_TSTATES < DIVIDED_CLOCK_HIGH);
+            self.ctc.run(tstates as u32);
+        }
+    }
+
+    fn set_divided_clock(&mut self, high: bool) {
+        self.ctc.set_trg(1, high);
+        self.ctc.set_trg(2, high);
     }
 
     /// Advance one Z80 T-state and report whether the VDP raster wrapped.
@@ -277,8 +386,8 @@ impl Mtx {
         self.raster_wrapped
     }
 
-    fn handle_bus(&mut self) {
-        match self.cpu.bus_request() {
+    fn handle_bus(&mut self, request: Option<BusOp>) {
+        match request {
             Some(BusOp::MemRead) => {
                 let byte = self.mem_read(self.cpu.addr);
                 self.cpu.data_in = byte;
@@ -610,9 +719,7 @@ impl Z80Machine for Mtx {
         self.ctc.set_trg(VDP_INT_CTC_CHANNEL, !self.vdp.interrupt);
         // The MTX Operator's Manual, appendix 10, gives both inputs
         // the same 4 MHz / 13 clock. Stock SAVE counts it on channel 1.
-        let divided_clock = self.master_clock % 13 < 6;
-        self.ctc.set_trg(1, divided_clock);
-        self.ctc.set_trg(2, divided_clock);
+        self.set_divided_clock(self.master_clock % DIVIDED_CLOCK_TSTATES < DIVIDED_CLOCK_HIGH);
         if let Some(cassette) = &mut self.cassette {
             self.ctc.set_trg(CASSETTE_CTC_CHANNEL, !cassette.tick());
         }
@@ -625,7 +732,8 @@ impl Z80Machine for Mtx {
 
     fn tick_cpu_and_bus(&mut self) {
         self.cpu.tick();
-        self.handle_bus();
+        let request = self.cpu.bus_request();
+        self.handle_bus(request);
     }
 }
 
@@ -955,5 +1063,128 @@ mod tests {
         sys.set_joystick(2, false, false, false, false, true);
         sys.io_write(0x05, !(1 << 7));
         assert_eq!(sys.io_read(0x06) & 0x01, 0x00, "P2 fire → col 7 bit 8 low");
+    }
+
+    /// Letting the Z80 run ahead must never show. Each random program is raced
+    /// against the same machine stepped one T-state at a time.
+    #[test]
+    fn running_ahead_matches_stepping_every_chip() {
+        let (mut frames, mut interrupts) = (0, 0);
+        for seed in 1..=12_u64 {
+            let mut state = 0x5EED_3713 * seed;
+            let mut rng = move |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 20) % n
+            };
+            let rom = random_rom(&mut rng);
+            let make = || {
+                let mut mtx = Mtx::new(rom.clone(), MtxModel::Mtx512).expect("a ROM");
+                if seed % 4 == 0 {
+                    mtx.insert_tape((0..=255).collect());
+                }
+                mtx
+            };
+            let (mut ahead, mut stepped) = (make(), make());
+            for turn in 0..900 {
+                let turns = [1 + rng(3), 1 + rng(60), 1 + rng(400)][rng(3) as usize];
+                let mut wraps = [0, 0];
+                for _ in 0..turns {
+                    wraps[0] += u32::from(ahead.run_ahead());
+                }
+                while stepped.master_clock < ahead.master_clock {
+                    wraps[1] += u32::from(stepped.tick_cpu());
+                    interrupts += u32::from(stepped.cpu.irq);
+                }
+                assert_eq!(wraps[0], wraps[1], "seed {seed}, turn {turn}: frame ends");
+                frames += wraps[0];
+                assert!(
+                    postcard::to_allocvec(&ahead).expect("saves")
+                        == postcard::to_allocvec(&stepped).expect("saves"),
+                    "seed {seed}, turn {turn}: saved state"
+                );
+                assert!(
+                    ahead.framebuffer() == stepped.framebuffer(),
+                    "seed {seed}, turn {turn}: picture"
+                );
+                assert_eq!(ahead.take_audio_buffer(), stepped.take_audio_buffer());
+            }
+            assert!(stepped.cpu.regs.pc < 0x2000, "seed {seed} left its program");
+        }
+        assert!(
+            frames > 60 && interrupts > 100_000,
+            "the programs did too little: {frames} frames, {interrupts} interrupts"
+        );
+    }
+
+    /// Random use of the VDP, CTC and sound ports, with delays and HALTs, under
+    /// interrupts whose handler reads the VDP status and returns with RETI.
+    fn random_rom(rng: &mut impl FnMut(u64) -> u64) -> Vec<u8> {
+        fn out(code: &mut Vec<u8>, port: u8, value: u8) {
+            code.extend([0x3E, value, 0xD3, port]); // LD A,value : OUT (port),A
+        }
+        let mut rom = vec![0; 0x4000];
+        rom[..3].copy_from_slice(&[0xC3, 0x40, 0x00]); // JP $0040
+        // LD SP,$F000 : LD A,$1E : LD I,A : IM 2
+        let mut code = vec![0x31, 0x00, 0xF0, 0x3E, 0x1E, 0xED, 0x47, 0xED, 0x5E];
+        out(&mut code, 0x08, 0x00); // CTC vector base
+        for value in [0xC5, 1] {
+            out(&mut code, 0x08, value); // Count VDP interrupts
+        }
+        for value in [0xE0, 0x81] {
+            out(&mut code, 0x02, value); // Display and VDP interrupt on
+        }
+        code.push(0xFB); // EI
+        let start = 0x40 + code.len() as u16;
+        while code.len() < 0x1A00 {
+            match rng(16) {
+                0..=2 => out(&mut code, 0x01, rng(256) as u8), // VRAM
+                3 | 4 => {
+                    // A VDP register or address
+                    let register = rng(8) as u8;
+                    let value = if register == 1 {
+                        0x60 | rng(4) as u8
+                    } else {
+                        rng(256) as u8
+                    };
+                    let command = [0x80 | register, rng(0x80) as u8][rng(2) as usize];
+                    out(&mut code, 0x02, value);
+                    out(&mut code, 0x02, command);
+                }
+                5 | 6 => {
+                    // A CTC channel: control word, then its constant
+                    let port = 0x09 + rng(3) as u8;
+                    out(&mut code, port, rng(256) as u8 | 0x05);
+                    out(&mut code, port, rng(256) as u8);
+                }
+                7 => code.extend([0xDB, 0x08 + rng(4) as u8, 0x32, rng(256) as u8, 0xE0]),
+                8 => code.extend([0xDB, 1 + rng(2) as u8, 0x32, rng(256) as u8, 0xE1]),
+                9 => {
+                    out(&mut code, 0x06, rng(256) as u8); // Sound latch
+                    code.extend([0xDB, 0x03]); // Strobe
+                }
+                10 => out(&mut code, 0x1F, [0xAA, 0x55][rng(2) as usize]), // Tape
+                11 => code.push(0xFB),                                     // EI
+                12 if rng(4) == 0 => {
+                    // Interrupt on, clear any still raised, EI : HALT
+                    out(&mut code, 0x02, 0x60);
+                    out(&mut code, 0x02, 0x81);
+                    code.extend([0xDB, 0x02, 0xFB, 0x76]);
+                }
+                13 => code.extend([0xED, 0x44]), // NEG
+                // LD B,n : DJNZ
+                _ => code.extend([0x06, 1 + rng(255) as u8, 0x10, 0xFE]),
+            }
+        }
+        let [lo, hi] = start.to_le_bytes();
+        code.extend([0xC3, lo, hi]);
+        rom[0x40..0x40 + code.len()].copy_from_slice(&code);
+        // PUSH AF : IN A,($02) : POP AF : EI : RETI
+        rom[0x1D00..0x1D07].copy_from_slice(&[0xF5, 0xDB, 0x02, 0xF1, 0xFB, 0xED, 0x4D]);
+        for entry in rom[0x1E00..0x1F00].as_chunks_mut::<2>().0 {
+            *entry = [0x00, 0x1D];
+        }
+        rom
     }
 }
