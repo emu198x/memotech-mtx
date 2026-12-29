@@ -52,6 +52,21 @@ impl CassetteInput {
         self.phase = Phase::Paused;
     }
 
+    /// How many T-states are sure to pass before the next falling edge.
+    pub(super) fn quiet_tstates(&self) -> u64 {
+        match self.phase {
+            Phase::Paused => u64::MAX,
+            _ => u64::from(self.countdown.saturating_sub(1)),
+        }
+    }
+
+    /// Play `tstates` T-states, no more than [`Self::quiet_tstates`].
+    pub(super) fn run(&mut self, tstates: u64) {
+        if !matches!(self.phase, Phase::Paused) {
+            self.countdown -= tstates as u16;
+        }
+    }
+
     /// A completed half-wave gives the cassette pulse shaper one falling
     /// edge at CTC channel 3. All other T-states leave the trigger high.
     pub(super) fn tick(&mut self) -> bool {
