@@ -639,6 +639,42 @@ impl emu198x_zilog_z80::Z80Stepper for Mtx {
     }
 }
 
+/// One captured I/O port access, for the debug trace.
+#[derive(Debug, Clone, Copy)]
+pub struct IoEvent {
+    /// CPU program counter at the time of the access.
+    pub pc: u16,
+    /// I/O port (low 8 bits of the address bus).
+    pub port: u8,
+    /// Byte written, or byte returned on a read.
+    pub value: u8,
+    /// `true` for `OUT`, `false` for `IN`.
+    pub write: bool,
+}
+
+impl Mtx {
+    /// Observe one byte on the bus without side effects.
+    #[must_use]
+    pub fn peek(&self, addr: u16) -> u8 {
+        self.mem_read(addr)
+    }
+
+    /// Write one byte through the bus (RAM accepts it; ROM ignores it).
+    pub fn poke(&mut self, addr: u16, value: u8) {
+        self.mem_write(addr, value);
+    }
+
+    /// Start (or restart) the I/O port-access trace.
+    pub fn start_io_trace(&mut self) {
+        self.io_trace = Some(Vec::new());
+    }
+
+    /// Stop tracing and return the captured I/O events.
+    pub fn take_io_trace(&mut self) -> Vec<IoEvent> {
+        self.io_trace.take().unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -919,41 +955,5 @@ mod tests {
         sys.set_joystick(2, false, false, false, false, true);
         sys.io_write(0x05, !(1 << 7));
         assert_eq!(sys.io_read(0x06) & 0x01, 0x00, "P2 fire → col 7 bit 8 low");
-    }
-}
-
-/// One captured I/O port access, for the debug trace.
-#[derive(Debug, Clone, Copy)]
-pub struct IoEvent {
-    /// CPU program counter at the time of the access.
-    pub pc: u16,
-    /// I/O port (low 8 bits of the address bus).
-    pub port: u8,
-    /// Byte written, or byte returned on a read.
-    pub value: u8,
-    /// `true` for `OUT`, `false` for `IN`.
-    pub write: bool,
-}
-
-impl Mtx {
-    /// Observe one byte on the bus without side effects.
-    #[must_use]
-    pub fn peek(&self, addr: u16) -> u8 {
-        self.mem_read(addr)
-    }
-
-    /// Write one byte through the bus (RAM accepts it; ROM ignores it).
-    pub fn poke(&mut self, addr: u16, value: u8) {
-        self.mem_write(addr, value);
-    }
-
-    /// Start (or restart) the I/O port-access trace.
-    pub fn start_io_trace(&mut self) {
-        self.io_trace = Some(Vec::new());
-    }
-
-    /// Stop tracing and return the captured I/O events.
-    pub fn take_io_trace(&mut self) -> Vec<IoEvent> {
-        self.io_trace.take().unwrap_or_default()
     }
 }
