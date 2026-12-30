@@ -282,9 +282,12 @@ impl Mtx {
         }
         // The CTC's output cannot change before the chips catch up.
         self.feed_interrupt_pins();
-        for half_cycle in 0..2 * quiet {
-            self.cpu.tick();
-            let request = self.cpu.bus_request();
+        let end = 2 * quiet;
+        let mut ran = 0;
+        while ran < end {
+            let left = u32::try_from(end - ran).unwrap_or(u32::MAX);
+            let (half_cycles, request) = self.cpu.run_to_bus(left);
+            ran += u64::from(half_cycles);
             let reaches_a_chip = match request {
                 None | Some(BusOp::MemWrite) => false,
                 // Only the RETI that `handle_bus` watches for.
@@ -294,6 +297,7 @@ impl Mtx {
                 Some(BusOp::IoRead | BusOp::IoWrite | BusOp::IntAck) => true,
             };
             if reaches_a_chip {
+                let half_cycle = ran - 1;
                 // The chips tick ahead of the Z80 in each T-state.
                 self.catch_up(half_cycle / 2 + 1);
                 self.handle_bus(request);
