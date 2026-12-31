@@ -187,7 +187,7 @@ fn old_snapshots_restore_with_defaults_for_missing_fields() {
     let model = Model::Mtx512;
     for old in [runtime(model), MtxRuntime::blank(model)] {
         let current = old.snapshot().expect("current snapshot");
-        for version in [5u8, 6, 7] {
+        for version in [5u8, 6, 7, 8] {
             let mut legacy = current.clone();
             legacy[0] = version;
             if old.machine().is_some() {

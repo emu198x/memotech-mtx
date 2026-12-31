@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::MtxRuntime;
 
+/// Version 9 marks saves whose SN76489 holds its noise clock's level
+/// (emu198x/emu198x#211), in a bit that version 8 left clear. An earlier
+/// release may not be able to read it. The layout is the same, and an older
+/// save loads with the clock low.
 /// Version 8 appends the PSG data latch.
 /// Version 7 appends the recorder and its live output state.
 /// Version 6 appends the mounted cassette and its live playback position.
@@ -25,7 +29,7 @@ use crate::runtime::MtxRuntime;
 /// holds a 240-line buffer that a version-4 PAL machine would never allocate.
 /// Restoring it would resume into a geometry the machine disagrees with, and
 /// silently — so the version check rejects it instead.
-const SNAPSHOT_VERSION: u16 = 8;
+const SNAPSHOT_VERSION: u16 = 9;
 
 /// Borrowing envelope used during encode — avoids cloning the live machine.
 #[derive(Serialize)]
@@ -68,7 +72,7 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
         reason: format!("decode failed: {reason}"),
     };
     let snapshot: MtxRuntimeSnapshot = match version {
-        SNAPSHOT_VERSION => postcard::from_bytes(bytes).map_err(invalid)?,
+        8 | SNAPSHOT_VERSION => postcard::from_bytes(bytes).map_err(invalid)?,
         5..=7 => {
             // The machine is the last envelope field. Append fields that
             // did not exist in the saved version.
@@ -91,7 +95,7 @@ pub(crate) fn decode(runtime: &mut MtxRuntime, bytes: &[u8]) -> Result<(), Machi
         _ => {
             return Err(MachineError::InvalidSnapshot {
                 reason: format!(
-                    "unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"
+                    "unsupported snapshot version {version}; expected 5 to {SNAPSHOT_VERSION}"
                 ),
             });
         }
