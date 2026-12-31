@@ -241,9 +241,9 @@ dependencies = [
 
 [[package]]
 name = "emu198x-ti-sn76489"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50dfe32c32c79fbd0824c41f482782ba8fd3154790b3bfe05379f58133be1769"
+checksum = "5a846454320face0de59d6f3cc342fad11253d4990f61649a9d01f57feedd307"
 dependencies = [
  "serde",
 ]
