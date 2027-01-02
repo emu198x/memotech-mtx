@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.4](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.49.3...emu198x-runtime-memotech-mtx-v0.49.4) - 2027-01-02
+
+### Fixed
+
+- keep the shift on characters typed on the Memotech MTX
+
 ## [0.49.3](https://github.com/emu198x/memotech-mtx/compare/emu198x-runtime-memotech-mtx-v0.49.2...emu198x-runtime-memotech-mtx-v0.49.3) - 2026-12-31
 
 ### Fixed

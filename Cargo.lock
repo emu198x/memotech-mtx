@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-runtime-memotech-mtx"
-version = "0.49.3"
+version = "0.49.4"
 dependencies = [
  "emu198x-machine-memotech-mtx",
  "emu198x-shell",
