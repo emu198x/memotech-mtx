@@ -2,15 +2,16 @@
 
 use emu198x_machine_memotech_mtx::{Mtx, MtxModel};
 use emu198x_shell::{
-    AudioPacket, CapabilitySet, ControlCommand, FirmwareSet, FramePacket, HostIo, MachineCore,
-    MachineError, MachineProfile, MachineTime, MediaKind, MediaSet, PixelFormat, ResetKind,
-    RunResult, StopReason,
+    AudioPacket, CapabilitySet, ControlCommand, FirmwareSet, FramePacket, HostIo, InputEvent,
+    MachineCore, MachineError, MachineProfile, MachineTime, MediaKind, MediaSet, PixelFormat,
+    ResetKind, RunResult, StopReason,
 };
 
-use crate::input::apply_input_event;
+use crate::input::{apply_input_event, is_shift};
 use crate::profiles::{Model, ROM_FIRMWARE_ID, RUN_SLOT, TAPE_SLOT, profile_for};
 use crate::snapshot;
 use emu198x_shell::display::Display;
+use emu198x_zilog_z80::Z80Stepper;
 use format198x_memotech_mtx_mtx::{RunProgram, TapeImage};
 
 const ROM_SIZE: usize = 16 * 1024;
@@ -31,11 +32,8 @@ const AUDIO_SAMPLE_RATE: u32 = 48_000;
 /// `0` and `_` are deliberately absent — shift leaves both unchanged on this
 /// keyboard, and MAME gives neither a second `PORT_CHAR`.
 ///
-/// The probe needs shift pressed at least one frame *before* the key or the
-/// ROM reports the unshifted character; the shared `press_keys` already does
-/// that, since it presses modifiers first and settles for
-/// `press_settle_frames`. Reading that artefact as a machine fault is what
-/// produced the since-retracted #1216.
+/// SHIFT has to go down before the key or the ROM reports the unshifted
+/// character: see [`SHIFT_LEAD_TSTATES`].
 const SHIFTED_LEGENDS: &[(char, &str)] = &[
     ('!', "1"),
     ('"', "2"),
@@ -65,6 +63,15 @@ static KEYBOARD: emu198x_shell::StandardKeyboard = emu198x_shell::StandardKeyboa
     "shift",
     SHIFTED_LEGENDS,
 );
+
+/// How long SHIFT goes down before a key pressed with it, in 4 MHz T-states.
+///
+/// The ROM reads SHIFT and the other keys at different moments of one scan, so
+/// a chord that lands between them types the plain key. `type_string` sends a
+/// chord all at once. With the stock ROM, 20 shifted characters from 60
+/// starting moments lost a shift in all 60 with no lead, 3 with 1,000 T-states
+/// and none with 2,000. This is four times that.
+const SHIFT_LEAD_TSTATES: u64 = 8_000;
 
 pub struct MtxRuntime {
     profile: MachineProfile,
@@ -271,8 +278,23 @@ impl MtxRuntime {
         if self.machine.is_none() {
             return Ok(RunResult::new(self.time, StopReason::WaitingForInput));
         }
+        let mut shift_just_pressed = false;
         for event in host.input_events {
             if let Some(machine) = self.machine.as_mut() {
+                if let InputEvent::Key {
+                    name,
+                    pressed: true,
+                } = event
+                {
+                    if is_shift(name) {
+                        shift_just_pressed = true;
+                    } else if std::mem::take(&mut shift_just_pressed) {
+                        for _ in 0..SHIFT_LEAD_TSTATES {
+                            machine.step_tick();
+                        }
+                        self.time = self.time.saturating_add(SHIFT_LEAD_TSTATES);
+                    }
+                }
                 apply_input_event(machine, &mut self.controller_cache, event);
             }
         }
