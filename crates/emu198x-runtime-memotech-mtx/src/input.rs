@@ -191,6 +191,14 @@ pub(crate) fn knows_key_name(name: &str) -> bool {
     key_from_name(name).is_some()
 }
 
+/// Whether `name` is either SHIFT key.
+pub(crate) fn is_shift(name: &str) -> bool {
+    matches!(
+        key_from_name(name),
+        Some(MtxKey::ShiftLeft | MtxKey::ShiftRight)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
